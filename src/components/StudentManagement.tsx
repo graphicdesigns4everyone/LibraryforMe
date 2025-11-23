@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { Plus, Search, Edit, Trash2, Phone, Mail, Calendar, User } from 'lucide-react';
+import { Plus, Search, Edit, Trash2, Phone, Mail, Calendar, User, Upload } from 'lucide-react';
 import { Student } from '../types';
+import { fetchStudentsFromCSV } from '../services/csvService';
+import { supabase, mapStudentToDBStudent } from '../services/supabaseClient';
 
 interface StudentManagementProps {
   students: Student[];
@@ -19,6 +21,8 @@ const StudentManagement: React.FC<StudentManagementProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [viewingStudent, setViewingStudent] = useState<Student | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const [importStatus, setImportStatus] = useState<{type: 'success' | 'error', message: string} | null>(null);
 
   const filteredStudents = students.filter(student =>
     student.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -31,6 +35,63 @@ const StudentManagement: React.FC<StudentManagementProps> = ({
   const validateMobileNumber = (mobile: string): boolean => {
     const mobileRegex = /^[0-9]{10}$/;
     return mobileRegex.test(mobile);
+  };
+
+  const handleImportFromCSV = async () => {
+    try {
+      setIsImporting(true);
+      setImportStatus(null);
+
+      const csvStudents = await fetchStudentsFromCSV();
+
+      if (csvStudents.length === 0) {
+        setImportStatus({ type: 'error', message: 'No students found in CSV' });
+        return;
+      }
+
+      let importedCount = 0;
+      let skippedCount = 0;
+
+      for (const student of csvStudents) {
+        const existingStudent = students.find(s => s.mobile === student.mobile);
+
+        if (existingStudent) {
+          skippedCount++;
+          continue;
+        }
+
+        try {
+          const dbStudent = mapStudentToDBStudent(student);
+          const { error } = await supabase
+            .from('students')
+            .insert(dbStudent);
+
+          if (!error) {
+            importedCount++;
+          }
+        } catch (error) {
+          console.error('Error importing student:', student.name, error);
+        }
+      }
+
+      setImportStatus({
+        type: 'success',
+        message: `Successfully imported ${importedCount} students. ${skippedCount} duplicates skipped.`
+      });
+
+      setTimeout(() => {
+        window.location.reload();
+      }, 2000);
+
+    } catch (error) {
+      console.error('Error importing from CSV:', error);
+      setImportStatus({
+        type: 'error',
+        message: error instanceof Error ? error.message : 'Failed to import students'
+      });
+    } finally {
+      setIsImporting(false);
+    }
   };
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -110,14 +171,39 @@ const StudentManagement: React.FC<StudentManagementProps> = ({
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center space-y-4 sm:space-y-0">
         <h2 className="text-2xl font-bold text-gray-900">Student Management</h2>
-        <button
-          onClick={() => setShowAddForm(true)}
-          className="flex items-center space-x-2 bg-indigo-600 text-white px-4 py-2 rounded-lg hover:bg-indigo-700 transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add Student</span>
-        </button>
+        <div className="flex space-x-3">
+          <button
+            onClick={handleImportFromCSV}
+            disabled={isImporting}
+            className="flex items-center space-x-2 bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {isImporting ? (
+              <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+            ) : (
+              <Upload className="w-4 h-4" />
+            )}
+            <span>{isImporting ? 'Importing...' : 'Import from CSV'}</span>
+          </button>
+          <button
+            onClick={() => setShowAddForm(true)}
+            className="flex items-center space-x-2 bg-indigo-600 text-white px-4 py-2 rounded-lg hover:bg-indigo-700 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Student</span>
+          </button>
+        </div>
       </div>
+
+      {/* Import Status */}
+      {importStatus && (
+        <div className={`p-4 rounded-lg border ${
+          importStatus.type === 'success'
+            ? 'bg-green-50 border-green-200 text-green-800'
+            : 'bg-red-50 border-red-200 text-red-800'
+        }`}>
+          <p className="text-sm font-medium">{importStatus.message}</p>
+        </div>
+      )}
 
       {/* Search */}
       <div className="relative">
